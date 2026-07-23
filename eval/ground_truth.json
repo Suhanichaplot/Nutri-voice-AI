@@ -1,0 +1,73 @@
+{
+  "schema": {
+    "clip_id": "string — unique test clip identifier",
+    "audio_path": "string — relative path to audio file",
+    "expected_language": "string — ISO 639-1",
+    "expected_items": [
+      {
+        "spoken_term": "string — as spoken",
+        "expected_code": "string — canonical IFCT code",
+        "expected_english": "string — English name",
+        "expected_unit": "string",
+        "expected_quantity": "float",
+        "expected_gram_low": "float",
+        "expected_gram_high": "float"
+      }
+    ],
+    "cross_language_group": "string — group ID for same-food-different-language sets"
+  },
+  "examples": [
+    {
+      "clip_id": "hindi_roti_dal_01",
+      "audio_path": "test_clips/Hindi_lang.m4a.mp4",
+      "expected_language": "hi",
+      "expected_items": [
+        {
+          "spoken_term": "रोटे",
+          "expected_code": "ROTI",
+          "expected_english": "Roti, wheat, plain",
+          "expected_unit": "piece",
+          "expected_quantity": 2.0,
+          "expected_gram_low": 60.0,
+          "expected_gram_high": 80.0
+        },
+        {
+          "spoken_term": "डाल",
+          "expected_code": "DAL_TOOR",
+          "expected_english": "Dal, toor, cooked",
+          "expected_unit": "katori",
+          "expected_quantity": 1.0,
+          "expected_gram_low": 80.0,
+          "expected_gram_high": 120.0
+        }
+      ],
+      "cross_language_group": "roti_dal_group"
+    },
+    {
+      "clip_id": "gujarati_idli_bhaat_01",
+      "audio_path": "test_clips/Gujarati_lang.m4a.mp4",
+      "expected_language": "gu",
+      "expected_items": [
+        {
+          "spoken_term": "इडली",
+          "expected_code": "IDLI",
+          "expected_english": "Idli, steamed",
+          "expected_unit": "plate",
+          "expected_quantity": 1.0,
+          "expected_gram_low": 80.0,
+          "expected_gram_high": 120.0
+        },
+        {
+          "spoken_term": "बहात",
+          "expected_code": "RICE_WHITE",
+          "expected_english": "Rice, white, cooked",
+          "expected_unit": "serving",
+          "expected_quantity": 1.0,
+          "expected_gram_low": 150.0,
+          "expected_gram_high": 200.0
+        }
+      ],
+      "cross_language_group": "rice_group"
+    }
+  ]
+}

@@ -1,0 +1,514 @@
+# 🎙️ NutriVoice AI — Complete Code Walkthrough
+
+> **In one sentence:** You speak what you ate (in any Indian language), and the app tells you the calories and nutrients — all without any external nutrition API.
+
+---
+
+## 📌 The Big Idea
+
+Imagine you just had lunch and you say:
+
+> *"दो रोटी और एक कटोरी दाल"* (two rotis and one bowl of dal)
+
+NutriVoice AI will:
+1. **Listen** to your voice
+2. **Convert** your speech to text (keeping it in Hindi/Gujarati/whatever you spoke)
+3. **Understand** what foods you mentioned and how much
+4. **Look up** each food in a local Indian nutrition database
+5. **Calculate** calories, protein, carbs, fat, etc. and show you the results
+
+The **key rule** of this project is: **"The LLM parses, Python computes."** The AI (Groq/Gemini) is ONLY used to *understand* what foods you said. All the actual math (calories, grams, etc.) is done by plain Python code using local CSV data. This is intentional — it makes the numbers trustworthy and reproducible.
+
+---
+
+## 🏗️ How the Pipeline Works (Step by Step)
+
+```mermaid
+flowchart LR
+    A["🎤 You speak\ninto the mic"] --> B["🎧 Whisper\n(speech → text)"]
+    B --> C["🧠 LLM Parser\n(extract food items)"]
+    C --> D["🔍 Matcher\n(find food in database)"]
+    D --> E["📏 Servings\n(convert to grams)"]
+    E --> F["🧮 Nutrition\n(calculate nutrients)"]
+    F --> G["📊 Display\n(show results)"]
+```
+
+| Step | What Happens | Module | Example |
+|------|-------------|--------|---------|
+| **1. Capture** | Mic records your voice | `app.py` | You press the mic button |
+| **2. Transcribe** | Voice → text in native script | `src/speech.py` | Audio → `"दो रोटी और एक कटोरी दाल"` |
+| **3. Parse** | Text → structured food list | `src/parser.py` | → `[{roti, qty=2}, {dal, qty=1, unit=katori}]` |
+| **4. Match** | Food names → database codes | `src/matcher.py` | `"रोटी"` → `ROTI`, `"दाल"` → `DAL_TOOR` |
+| **5. Expand** | Quantities → gram ranges | `src/servings.py` | `2 roti` → `60g–80g` |
+| **6. Compute** | Grams × per-100g values | `src/nutrition.py` | `70g roti` → `208 kcal, 6.1g protein...` |
+
+---
+
+## 📁 Project Structure at a Glance
+
+```
+Nurti voice AI/
+├── app.py               ← The main UI (what you see in the browser)
+├── config.py            ← Settings loader (reads from .env)
+├── .env                 ← Secret API keys & settings
+├── requirements.txt     ← Python packages needed
+├── src/                 ← All the "brain" modules
+│   ├── __init__.py      ← Marks this folder as a Python package
+│   ├── schema.py        ← Data shapes (blueprints for data)
+│   ├── speech.py        ← Voice → text conversion
+│   ├── parser.py        ← AI food extraction
+│   ├── matcher.py       ← Food name → database code matching
+│   ├── servings.py      ← "1 bowl" → "150–200 grams" conversion
+│   └── nutrition.py     ← The calorie & nutrient calculator
+├── data/                ← Local CSV databases
+│   ├── ifct.csv         ← Nutrition values per 100g for 42 foods
+│   ├── aliases.csv      ← Multi-language names (रोटी = roti = ROTI)
+│   ├── servings.csv     ← How much a "bowl" or "plate" weighs
+│   └── recipes.csv      ← Composite dishes (pav bhaji = pav + bhaji)
+├── eval/                ← Test harness (for accuracy testing)
+└── tests/               ← Unit tests
+```
+
+---
+
+## 🔍 File-by-File Explanation
+
+---
+
+### 1. `.env` — The Secrets File
+
+```
+GROQ_API_KEY=gsk_...
+GEMINI_API_KEY=AQ...
+WHISPER_MODEL_SIZE=small
+LLM_PROVIDER=groq
+```
+
+**What it is:** A simple text file that stores your passwords/API keys and configuration settings.
+
+**Why it exists:** You don't want API keys hardcoded in your code (that's a security risk). Instead, you put them in `.env` and the code reads from it. This file is listed in `.gitignore` so it never gets uploaded to GitHub.
+
+**Key settings:**
+| Setting | What it means |
+|---------|--------------|
+| `GROQ_API_KEY` | Your password to use Groq's AI service |
+| `GEMINI_API_KEY` | Your password for Google's Gemini AI (backup) |
+| `LLM_PROVIDER=groq` | Which AI to use — `groq` (free) or `gemini` (paid) |
+| `WHISPER_MODEL_SIZE=small` | Size of the speech-to-text model (`tiny` → `large`) |
+| `WHISPER_DEVICE=cpu` | Run on CPU (use `cuda` if you have a GPU) |
+| `FUZZ_THRESHOLD=85` | Minimum fuzzy match score (0–100) to accept a match |
+| `SEMANTIC_THRESHOLD=0.75` | Minimum semantic similarity (0–1) to accept a match |
+
+---
+
+### 2. `config.py` — The Settings Loader
+
+**What it does:** Reads the `.env` file and makes all those settings available as simple Python variables that any other file can use.
+
+**How it works:**
+```python
+# Other files just do:
+import config
+print(config.GROQ_API_KEY)  # → "gsk_e38h..."
+print(config.FUZZ_THRESHOLD)  # → 85
+```
+
+**Why it exists:** Without this, every file would need to read `.env` on its own. This centralizes it — one place to load settings, and every other file just says `config.SOMETHING`.
+
+**Key detail:** The `load_config()` function uses the `python-dotenv` library to read `.env` and populate Python variables. It's called once when the app starts.
+
+---
+
+### 3. `src/schema.py` — The Data Blueprints
+
+**What it does:** Defines the **shape** of every piece of data that flows through the pipeline. Think of these as forms/templates that data must fill out correctly.
+
+**Why it exists:** Without defined shapes, you'd be passing around random dictionaries and hoping the right keys exist. Pydantic models catch errors early — if the AI returns invalid data, the app knows immediately.
+
+**The blueprints (models):**
+
+| Model | Used Where | What it Holds |
+|-------|-----------|--------------|
+| `TranscriptResult` | After speech-to-text | The text, detected language (`hi`/`gu`/`en`), confidence, audio duration |
+| `ParsedFoodItem` | After AI parsing | One food item: `spoken_term` ("रोटी"), `english_guess` ("roti"), `quantity` (2), `unit` ("piece"), `qty_confidence` (0.9) |
+| `ParsedMealResponse` | After AI parsing | A wrapper holding a list of `ParsedFoodItem`s |
+| `MatchResult` | After matching | The resolved database code (`ROTI`), canonical name, confidence, match method |
+| `UnmatchedTerm` | After matching | A food that couldn't be found in the database |
+| `ResolvedServing` | After serving expansion | Final: food code, gram range (60–80g), whether quantity was assumed |
+| `NutrientRange` | Final output | A single nutrient: e.g. `Protein, 5.2–6.9, g` |
+| `NutritionResult` | Final output | All items + total nutrient ranges |
+
+**Simple analogy:** If the pipeline is a factory assembly line, `schema.py` defines the exact size and shape of each box that passes between stations. Every station knows exactly what's in the box.
+
+---
+
+### 4. `src/speech.py` — Voice → Text
+
+**What it does:** Takes your voice recording and converts it to text using the **faster-whisper** model (an offline AI speech recognition model by OpenAI).
+
+**Why these specific design choices:**
+- **`task="transcribe"` (NOT `"translate"`):** This is critical. If you set `translate`, Whisper would convert Hindi speech to English text. We DON'T want that — we want `"दो रोटी"`, not `"two rotis"`, because our alias database has entries in Hindi/Gujarati script.
+- **`vad_filter=True`:** VAD = Voice Activity Detection. This skips silent parts of the audio, making transcription faster and cleaner.
+- **Model caching:** The Whisper model is ~500MB. Loading it takes time, so we load it ONCE and reuse it for every subsequent recording. That's what the `_model` global variable does.
+
+**Key functions:**
+
+| Function | What it does |
+|----------|-------------|
+| `load_whisper_model()` | Loads the AI model once, caches it in memory |
+| `transcribe_audio(path)` | Takes an audio file path → returns `TranscriptResult` |
+| `transcribe_bytes(bytes)` | Takes raw audio bytes (from the mic) → saves to temp file → calls `transcribe_audio` → deletes temp file |
+| `log_transcript(raw, corrected, lang)` | Saves a log of what Whisper heard vs. what the user corrected (for future improvement) |
+
+**Example flow:**
+```
+User speaks: "दो रोटी और दाल"
+  ↓ transcribe_bytes()
+  ↓ saves to temp.wav
+  ↓ Whisper processes it
+  ↓ returns TranscriptResult(
+        raw_text="दो रोटी और एक कटोरी दाल",
+        language="hi",
+        language_confidence=0.95,
+        audio_duration_s=3.2
+    )
+```
+
+---
+
+### 5. `src/parser.py` — AI Food Extraction
+
+**What it does:** Sends the transcript text to an AI (Groq or Gemini) and asks it to extract a structured list of food items with quantities.
+
+**Why we need AI here:** The transcript is free-form text like *"दो रोटी और एक कटोरी दाल"*. We need to break it into structured data: `[{food: "रोटी", qty: 2, unit: "piece"}, {food: "दाल", qty: 1, unit: "katori"}]`. This is a language understanding task — perfect for an LLM.
+
+**How it works (simplified):**
+
+1. **Build a prompt** — tells the AI exactly what to do:
+   - *"Here's a food transcript in Hindi. Extract every food item. Keep the original script. Give me JSON."*
+   - Includes an example of the expected JSON format
+   - Includes rules: preserve original script, parse Hindi numbers ("दो" = 2), etc.
+
+2. **Send to AI** — routes to either Groq or Gemini based on `config.LLM_PROVIDER`
+
+3. **Validate the response** — the AI returns JSON text. We parse it and validate it against our `ParsedMealResponse` Pydantic model. If the JSON is malformed, we retry once with error feedback.
+
+4. **Rate limit handling** — if the API says "too many requests" (error 429), we wait 5 seconds and try again, up to 2 times.
+
+**Why two providers?**
+- **Groq** (primary): Free tier, uses Llama 3.3 70B model. Fast and free.
+- **Gemini** (fallback): Google's AI. Originally used but hit quota limits on free tier (that's why we switched to Groq).
+
+**Key detail — the prompt:** The prompt in `_build_parse_prompt()` is very specific. It tells the AI:
+- Keep `spoken_term` in the original script (don't translate "रोटी" to "roti")
+- Guess an English equivalent (`english_guess`) for matching
+- Set `qty_confidence` low if the quantity wasn't explicitly stated
+- Return ONLY JSON, no markdown, no explanations
+
+---
+
+### 6. `src/matcher.py` — 3-Tier Food Matching
+
+**What it does:** Takes each food item from the parser (e.g., `spoken_term="रोटी"`, `english_guess="roti"`) and finds the matching entry in our nutrition database (e.g., food code `ROTI`).
+
+**Why 3 tiers?** Because food can be said in many ways, scripts, and languages. A single matching strategy won't catch everything:
+
+#### Tier 1: Exact Alias Match
+- Looks up the exact text in `aliases.csv`
+- `"रोटी"` → found in aliases → `ROTI` ✅
+- **Confidence: 1.0** (100% certain)
+- **Fastest and most reliable**
+
+#### Tier 2: Fuzzy Match (RapidFuzz)
+- If exact match fails, uses "fuzzy string matching"
+- Example: user says `"rotti"` (typo) → fuzzy match against all known names → `"roti"` is 95% similar → match! ✅
+- Uses **RapidFuzz** library with `WRatio` scorer
+- Only accepts matches scoring ≥ 85 (configurable via `FUZZ_THRESHOLD`)
+- **Confidence: score/100** (e.g., 0.95)
+
+#### Tier 3: Semantic Match (AI Embeddings)
+- If fuzzy also fails, uses **meaning-based matching**
+- Converts the food term to a mathematical vector (embedding) using `sentence-transformers`
+- Compares it to vectors of all known foods using cosine similarity
+- Example: user says `"steamed rice cake"` → semantically close to `"idli"` → match! ✅
+- Only accepts similarity ≥ 0.75 (configurable via `SEMANTIC_THRESHOLD`)
+- **Confidence: similarity score**
+
+**If all 3 tiers fail:** The food is marked as `UnmatchedTerm` and shown to the user as unrecognized.
+
+**Embedding cache:** The sentence-transformer model converts all 127+ food names/aliases to vectors the first time. This takes a few seconds, so the vectors are saved to `data/embeddings_cache/corpus_embeddings.pkl` and reused on subsequent runs.
+
+---
+
+### 7. `src/servings.py` — Quantity → Grams Conversion
+
+**What it does:** Converts human-friendly quantities like *"2 pieces"* or *"1 bowl"* into actual gram weights as **ranges** (not single numbers).
+
+**Why ranges?** Because a "roti" can weigh 30g to 40g depending on how it's made. A "bowl" of dal could be 150g to 200g. Point estimates would be falsely precise.
+
+**How it works:**
+
+1. **Look up** the food code + unit in `servings.csv`
+   - e.g., `ROTI` + `piece` → `count=1, weight_low=30, weight_high=40`
+2. **Multiply** by quantity
+   - `2 pieces of roti` → `gram_low = 2 × 30 = 60`, `gram_high = 2 × 40 = 80`
+3. **Handle assumed quantities:** If the LLM said `qty_confidence < 0.3`, it means the user didn't actually say a number, so we default to 1 serving and flag `qty_assumed=True`
+
+**Fallback:** If a food/unit combo isn't in the servings table, it defaults to 80–120g per serving (a reasonable middle ground).
+
+**Composite dish decomposition:** Some foods are actually combinations:
+- `pav bhaji` = `pav (60-80g)` + `bhaji mix (180-220g)`
+- `thali` = `rice` + `dal` + `roti` + `sabzi` + `curd`
+- `masala dosa` = `dosa` + `aloo sabzi`
+
+The `recipes.csv` file defines these breakdowns. When a composite dish is detected, `_decompose_composite()` splits it into individual components, each with their own gram ranges. This way, each component gets its own nutrition calculation.
+
+---
+
+### 8. `src/nutrition.py` — The Calculator
+
+**What it does:** Takes the resolved gram ranges and calculates actual nutrient values using the `ifct.csv` database. **This is pure Python math — no AI involved.**
+
+**The core formula:**
+```
+nutrient_value = (grams × per_100g_value) / 100
+```
+
+**Example:**
+- Roti: 60–80g, energy per 100g = 297 kcal
+- Energy from roti = `(60 × 297 / 100)` to `(80 × 297 / 100)` = **178.2 – 237.6 kcal**
+
+**What it calculates** (11 nutrients):
+
+| Nutrient | Unit |
+|----------|------|
+| Energy | kcal |
+| Protein | g |
+| Carbohydrates | g |
+| Sugar | g |
+| Total Fat | g |
+| Saturated Fat | g |
+| Fibre | g |
+| Sodium | mg |
+| Potassium | mg |
+| Calcium | mg |
+| Iron | mg |
+
+**Totals:** After computing per-item nutrients, `_sum_ranges()` adds up all items' ranges to get the total meal nutrients.
+
+---
+
+### 9. `app.py` — The Streamlit UI
+
+**What it does:** This is the **front-end** — what the user sees and interacts with in the browser. Built with **Streamlit** (a Python library that turns Python scripts into web apps).
+
+**The flow in `main()`:**
+
+```
+1. Load config
+2. Show the header ("🎙️ NutriVoice AI")
+3. Show the mic button (st.audio_input)
+4. When audio is recorded:
+   a. Transcribe → show editable text area
+   b. Parse with AI → extract food items
+   c. Match each item → find database codes
+   d. Expand servings → get gram ranges
+   e. Compute nutrition → get calorie/nutrient numbers
+   f. Display:
+      - Nutrient panel (card grid with ranges)
+      - Per-item table (food, qty, calories, protein, etc.)
+      - Warnings (assumed quantities, unmatched items)
+```
+
+**UI features:**
+- **Dark theme** with gradient text headers (purple/pink/indigo)
+- **Nutrient cards** in a responsive grid — Energy card is highlighted in gold and spans 2 columns
+- **Editable transcript** — if Whisper got something wrong, you can fix it and the pipeline re-runs
+- **Assumed quantity warning** — yellow notice if a food's quantity was guessed
+- **Unmatched terms** — red notice for foods not found in the database
+- **Loading spinners** for each pipeline step
+
+**Custom CSS:** The `_inject_styles()` function injects custom CSS for the dark theme, card animations (hover effects), gradient dividers, and color-coded badges (green/yellow/red).
+
+---
+
+## 📊 The Data Files Explained
+
+### `data/ifct.csv` — The Nutrition Database
+
+This is the heart of the project. Contains **42 Indian foods** with nutrition values **per 100 grams**.
+
+| Column | Example (Roti) | Meaning |
+|--------|---------------|---------|
+| `code` | `ROTI` | Unique ID for this food |
+| `name` | `Roti, wheat, plain` | Human-readable name |
+| `energy` | `297` | Calories per 100g |
+| `protein` | `8.7` | Grams of protein per 100g |
+| `carb` | `50.0` | Grams of carbohydrates per 100g |
+| ... | ... | And 8 more nutrients |
+
+**Source:** Based on IFCT (Indian Food Composition Tables) — the official Indian government nutrition data.
+
+### `data/aliases.csv` — The Multi-Language Dictionary
+
+Maps **127 food names** across multiple languages/scripts to their database codes.
+
+```
+रोटी    → ROTI    (Hindi)
+રોટી    → ROTI    (Gujarati)
+roti     → ROTI    (English)
+rotli    → ROTI    (Gujarati variant)
+```
+
+**Why this is important:** The user might say the same food in Hindi, Gujarati, English, or use Devanagari script for Gujarati words (because Whisper's small model often does this). The alias table handles ALL these variations.
+
+### `data/servings.csv` — Portion Size Reference
+
+Maps `(food, unit)` pairs to gram weight ranges. **98 entries.**
+
+```
+RICE_WHITE + plate  → 150–200g
+ROTI + piece        → 30–40g
+DAL_TOOR + katori   → 80–120g
+CHAI + cup          → 100–150g
+```
+
+### `data/recipes.csv` — Composite Dish Breakdown
+
+Defines how composite dishes break into components. **10 entries for 3 dishes.**
+
+```
+PAV_BHAJI = PAV (60-80g) + BHAJI_MIX (180-220g)
+THALI = RICE (130-170g) + DAL (130-170g) + ROTI (50-70g) + SABZI (80-120g) + CURD (60-80g)
+DOSA_MASALA = DOSA (80-120g) + ALOO_SABZI (70-100g)
+```
+
+---
+
+## 🔄 Full Example: End-to-End
+
+Let's trace what happens when you say **"दो रोटी और एक कटोरी दाल"**:
+
+### Step 1 — Speech to Text (`speech.py`)
+```
+Input:  [audio bytes from mic]
+Output: TranscriptResult(
+    raw_text="दो रोटी और एक कटोरी दाल",
+    language="hi",
+    language_confidence=0.9543,
+    audio_duration_s=3.2
+)
+```
+
+### Step 2 — AI Parsing (`parser.py`)
+```
+Input:  "दो रोटी और एक कटोरी दाल" (language: hi)
+Prompt: → sent to Groq (Llama 3.3 70B)
+Output: ParsedMealResponse(items=[
+    ParsedFoodItem(spoken_term="रोटी", english_guess="roti", quantity=2.0, unit="piece", qty_confidence=0.95),
+    ParsedFoodItem(spoken_term="दाल", english_guess="dal", quantity=1.0, unit="katori", qty_confidence=0.90),
+])
+```
+
+### Step 3 — Matching (`matcher.py`)
+```
+"रोटी" → Tier 1 (exact alias: aliases.csv has "रोटी" → ROTI) ✅ confidence=1.0
+"दाल"  → Tier 1 (exact alias: aliases.csv has "दाल" → DAL_TOOR) ✅ confidence=1.0
+```
+
+### Step 4 — Serving Expansion (`servings.py`)
+```
+ROTI + 2 piece → servings.csv says 1 piece = 30-40g → 2 × (30-40) = 60-80g
+DAL_TOOR + 1 katori → servings.csv says 1 katori = 80-120g → 80-120g
+```
+
+### Step 5 — Nutrition Calculation (`nutrition.py`)
+```
+Roti (60-80g):
+  Energy:  60×297/100 to 80×297/100 = 178.2 – 237.6 kcal
+  Protein: 60×8.7/100 to 80×8.7/100 = 5.22 – 6.96 g
+  ...
+
+Dal (80-120g):
+  Energy:  80×128/100 to 120×128/100 = 102.4 – 153.6 kcal
+  Protein: 80×7.2/100 to 120×7.2/100 = 5.76 – 8.64 g
+  ...
+
+TOTALS:
+  Energy:  280.6 – 391.2 kcal
+  Protein: 10.98 – 15.60 g
+  ...
+```
+
+### Step 6 — Display (`app.py`)
+The nutrient cards, per-item table, and any warnings are rendered in the Streamlit UI.
+
+---
+
+## 🛡️ Design Decisions Explained
+
+| Decision | Why |
+|----------|-----|
+| **LLM only parses, never calculates** | If you ask ChatGPT "how many calories in a roti?", it might hallucinate. Our numbers come from verified IFCT data, making them trustworthy. |
+| **Ranges instead of point estimates** | A roti isn't always exactly 35g. Giving 30-40g is honest and covers natural variation. |
+| **Native script transcription** | If Whisper translated "रोटी" to "roti", we'd lose the ability to match Devanagari aliases directly. Keeping native script enables cross-script matching. |
+| **3-tier matching** | No single approach catches everything. Exact alias handles known words, fuzzy handles typos, semantic handles paraphrases. Together they're very robust. |
+| **Local CSV data, no external APIs** | Services like Nutritionix would do the food matching for us (defeating the purpose of this project) and lack Indian food coverage. |
+| **Groq over Gemini** | Gemini's free tier has strict quotas (we hit "limit: 0" errors). Groq offers free Llama 3.3 70B with generous limits. |
+| **Composite dish decomposition** | If someone says "pav bhaji", you can't just look up nutrition for "pav bhaji" as one item. You need to break it into pav + bhaji and calculate each separately. |
+
+---
+
+## 📦 Dependencies (requirements.txt)
+
+| Package | What it does |
+|---------|-------------|
+| `faster-whisper` | Runs the Whisper speech-to-text model locally (fast C++ implementation) |
+| `google-genai` | Google Gemini API client (backup LLM provider) |
+| `groq` | Groq API client (primary LLM provider, installed separately) |
+| `rapidfuzz` | Fast fuzzy string matching (for Tier 2 matching) |
+| `sentence-transformers` | AI sentence embeddings (for Tier 3 semantic matching) |
+| `pandas` | Read/manipulate CSV data files |
+| `pydantic` | Data validation — ensures all data shapes are correct |
+| `numpy` | Math operations (cosine similarity in semantic matching) |
+| `streamlit` | Turns this Python script into a web app with a UI |
+| `python-dotenv` | Reads `.env` files into Python |
+
+---
+
+## 🧩 How the Files Connect
+
+```mermaid
+flowchart TD
+    ENV[".env\n(API keys & settings)"] --> CONFIG["config.py\n(loads settings)"]
+    CONFIG --> APP["app.py\n(UI + orchestrator)"]
+    CONFIG --> SPEECH["speech.py\n(voice → text)"]
+    CONFIG --> PARSER["parser.py\n(AI parsing)"]
+    CONFIG --> MATCHER["matcher.py\n(food matching)"]
+    CONFIG --> SERVINGS["servings.py\n(gram conversion)"]
+    CONFIG --> NUTRITION["nutrition.py\n(calorie math)"]
+    
+    SCHEMA["schema.py\n(data blueprints)"] --> SPEECH
+    SCHEMA --> PARSER
+    SCHEMA --> MATCHER
+    SCHEMA --> SERVINGS
+    SCHEMA --> NUTRITION
+    
+    ALIASES["aliases.csv"] --> MATCHER
+    IFCT["ifct.csv"] --> MATCHER
+    IFCT --> NUTRITION
+    SERV_CSV["servings.csv"] --> SERVINGS
+    RECIPES["recipes.csv"] --> SERVINGS
+    
+    APP --> SPEECH
+    APP --> PARSER
+    APP --> MATCHER
+    APP --> SERVINGS
+    APP --> NUTRITION
+
+    style APP fill:#6366f1,color:#fff
+    style SCHEMA fill:#a855f7,color:#fff
+    style CONFIG fill:#ec4899,color:#fff
+```
+
+**`app.py`** is the orchestrator — it calls each module in order. **`schema.py`** is used by every module to ensure data consistency. **`config.py`** provides settings to everyone. The **CSV files** are the local databases that the matching, serving, and nutrition modules read from.

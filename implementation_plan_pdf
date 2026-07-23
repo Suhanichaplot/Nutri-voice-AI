@@ -1,0 +1,638 @@
+# NutriVoice AI — Implementation Plan
+
+> A voice-only multilingual food entity resolution engine grounded on local Indian nutrition data.
+> **Thesis:** spoken food terms in any language/script resolve to one canonical DB code. The LLM parses; Python computes.
+
+---
+
+## Project Structure
+
+```
+d:\Antigravity\PROJECTS\Nurti voice AI\
+├── app.py                          # Streamlit entry point
+├── config.py                       # Central configuration & env loading
+├── requirements.txt
+├── .env.example                    # Template — never real keys
+├── .gitignore                      # Blocks .env from first commit
+├── README.md
+│
+├── src/
+│   ├── __init__.py
+│   ├── speech.py                   # Capture + transcribe (faster-whisper)
+│   ├── parser.py                   # Gemini API parse → Pydantic models
+│   ├── matcher.py                  # 3-tier entity resolution
+│   ├── servings.py                 # Serving expansion + recipe decomposition
+│   ├── nutrition.py                # Pure-Python arithmetic on gram ranges
+│   └── schema.py                   # All Pydantic models
+│
+├── data/
+│   ├── ifct.csv                    # ~40 foods, per-100g nutrients
+│   ├── aliases.csv                 # Cross-script alias → canonical code
+│   ├── servings.csv                # (food_code, unit) → count, gram range
+│   └── recipes.csv                 # Composite dish → component codes + grams
+│
+├── eval/
+│   ├── run_eval.py                 # Evaluation harness
+│   └── ground_truth.json           # Schema + 2 examples
+│
+├── tests/
+│   └── test_speech.py              # Step-2 test script for speech module
+│
+└── test_clips/                     # Already present
+    ├── Hindi_lang.m4a.mp4
+    ├── Gujarati_lang.m4a.mp4
+    └── Mix_lang.m4a.mp4
+```
+
+---
+
+## File-by-File Signatures
+
+### `config.py`
+
+```python
+"""Central configuration. Loads .env, exposes typed settings."""
+
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+# Paths
+PROJECT_ROOT: Path
+DATA_DIR: Path
+EVAL_DIR: Path
+TRANSCRIPT_LOG: Path           # local file for raw vs corrected transcripts
+
+# Whisper
+WHISPER_MODEL_SIZE: str        # default "small"
+WHISPER_DEVICE: str            # "cpu" or "cuda"
+WHISPER_COMPUTE_TYPE: str      # "int8" or "float16"
+
+# Gemini
+GEMINI_API_KEY: str
+GEMINI_MODEL: str              # default "gemini-2.0-flash"
+
+# Matcher
+FUZZ_THRESHOLD: int            # default 85
+SEMANTIC_THRESHOLD: float      # default 0.75
+EMBEDDING_MODEL: str           # sentence-transformers model name
+
+def load_config() -> None:
+    """Load .env and populate module-level constants."""
+    ...
+```
+
+---
+
+### `src/schema.py`
+
+```python
+"""All Pydantic models for the pipeline."""
+
+from pydantic import BaseModel, Field
+from typing import Optional
+
+# ── Speech ──────────────────────────────────────────────
+
+class TranscriptResult(BaseModel):
+    """Output of the speech module."""
+    raw_text: str                              # transcript in native script
+    language: str                              # ISO 639-1 code detected
+    language_confidence: float                 # 0-1
+    audio_duration_s: float
+
+# ── Parser (Gemini output) ──────────────────────────────
+
+class ParsedFoodItem(BaseModel):
+    """Single food item extracted by Gemini."""
+    spoken_term: str                           # original script
+    english_guess: str                         # best English equivalent
+    quantity: float = Field(default=1.0)
+    unit: str = Field(default="serving")
+    qty_confidence: float = Field(ge=0.0, le=1.0)
+
+class ParsedMealResponse(BaseModel):
+    """Top-level Gemini response wrapper — strict validation."""
+    items: list[ParsedFoodItem]
+
+# ── Matcher ─────────────────────────────────────────────
+
+class MatchResult(BaseModel):
+    """Resolution of one spoken term to a canonical code."""
+    food_code: str
+    canonical_name: str
+    confidence: float
+    method: str                                # "exact_alias" | "fuzzy" | "semantic"
+
+class UnmatchedTerm(BaseModel):
+    """Term that could not be resolved."""
+    spoken_term: str
+    english_guess: str
+    reason: str
+
+# ── Servings ────────────────────────────────────────────
+
+class ResolvedServing(BaseModel):
+    """A food item after serving expansion."""
+    food_code: str
+    canonical_name: str
+    spoken_term: str
+    input_qty: float
+    input_unit: str
+    resolved_count: Optional[float]            # e.g. 2 pieces
+    gram_low: float
+    gram_high: float
+    qty_assumed: bool                          # True if quantity was unstated
+    match_method: str
+    match_confidence: float
+
+# ── Nutrition ───────────────────────────────────────────
+
+class NutrientRange(BaseModel):
+    """Low–high range for a single nutrient."""
+    nutrient: str
+    low: float
+    high: float
+    unit: str                                  # "kcal", "g", "mg"
+
+class NutritionResult(BaseModel):
+    """Full nutrition output for the entire meal."""
+    items: list[ResolvedServing]
+    totals: list[NutrientRange]
+```
+
+---
+
+### `src/speech.py`
+
+```python
+"""Voice capture and transcription via faster-whisper."""
+
+from pathlib import Path
+from src.schema import TranscriptResult
+
+def load_whisper_model() -> object:
+    """
+    Load and cache the faster-whisper model.
+    Returns a WhisperModel instance.
+    Uses config.WHISPER_MODEL_SIZE, WHISPER_DEVICE, WHISPER_COMPUTE_TYPE.
+    """
+    ...
+
+def transcribe_audio(audio_path: Path) -> TranscriptResult:
+    """
+    Transcribe an audio file to text in the native spoken script.
+    - Uses faster-whisper with language auto-detection.
+    - Does NOT translate to English.
+    - Returns TranscriptResult with raw_text, detected language, confidence.
+    """
+    ...
+
+def transcribe_bytes(audio_bytes: bytes, suffix: str = ".wav") -> TranscriptResult:
+    """
+    Convenience wrapper: writes bytes to a temp file, calls transcribe_audio.
+    Used by Streamlit's audio recorder which returns bytes.
+    """
+    ...
+
+def log_transcript(raw: str, corrected: str, language: str) -> None:
+    """
+    Append a raw vs corrected transcript pair to the local log file.
+    Format: timestamp | language | raw | corrected
+    """
+    ...
+```
+
+---
+
+### `src/parser.py`
+
+```python
+"""Gemini API call to parse transcribed food text into structured items."""
+
+import google.generativeai as genai
+from src.schema import ParsedMealResponse
+
+def configure_gemini() -> None:
+    """Configure the Gemini client with API key from config."""
+    ...
+
+def parse_food_transcript(transcript: str, language: str) -> ParsedMealResponse:
+    """
+    Send transcript to Gemini with a structured prompt.
+    - Instructs Gemini to extract food items with quantities, units, confidence.
+    - Enforces strict Pydantic validation on the JSON response.
+    - Retries once on validation failure with error feedback.
+    - Raises ValueError on persistent parse failure.
+    """
+    ...
+
+def _build_parse_prompt(transcript: str, language: str) -> str:
+    """
+    Build the system + user prompt for Gemini.
+    Instructs: return JSON matching ParsedMealResponse schema.
+    """
+    ...
+```
+
+---
+
+### `src/matcher.py`
+
+```python
+"""3-tier entity resolution: exact alias → fuzzy → semantic."""
+
+import pandas as pd
+from src.schema import MatchResult, UnmatchedTerm
+
+def load_alias_index() -> dict[str, str]:
+    """
+    Load aliases.csv into a normalized lookup dict.
+    Keys are lowercased + stripped aliases, values are canonical codes.
+    """
+    ...
+
+def load_food_names() -> dict[str, str]:
+    """
+    Load ifct.csv and return {code: name} mapping.
+    Also builds the list of all matchable names for fuzzy/semantic search.
+    """
+    ...
+
+def load_embeddings() -> object:
+    """
+    Load/build sentence-transformer embeddings for all food names + aliases.
+    Caches to disk after first build.
+    Returns (model, corpus_embeddings, corpus_labels) tuple.
+    """
+    ...
+
+def match_term(
+    spoken_term: str,
+    english_guess: str,
+    alias_index: dict[str, str],
+    food_names: dict[str, str],
+    embeddings: object
+) -> MatchResult | UnmatchedTerm:
+    """
+    Resolve a single food term via 3 tiers (in order):
+      1. Exact alias match (spoken_term or english_guess)
+      2. RapidFuzz best match ≥ 85 score
+      3. Semantic embedding cosine similarity ≥ threshold
+    Returns MatchResult on success, UnmatchedTerm on failure.
+    """
+    ...
+
+def _exact_match(term: str, alias_index: dict) -> str | None:
+    """Normalize and look up in alias index. Returns code or None."""
+    ...
+
+def _fuzzy_match(term: str, candidates: list[str]) -> tuple[str, float] | None:
+    """RapidFuzz extractOne against candidates. Returns (best, score) or None."""
+    ...
+
+def _semantic_match(
+    term: str,
+    model: object,
+    corpus_embeddings: object,
+    corpus_labels: list[str]
+) -> tuple[str, float] | None:
+    """Encode term, cosine similarity against corpus. Returns (best, score) or None."""
+    ...
+```
+
+---
+
+### `src/servings.py`
+
+```python
+"""Serving expansion and composite dish decomposition."""
+
+import pandas as pd
+from src.schema import ResolvedServing, MatchResult
+
+def load_servings_table() -> pd.DataFrame:
+    """Load servings.csv → DataFrame with columns:
+       food_code, unit, count, std_weight_low, std_weight_high."""
+    ...
+
+def load_recipes_table() -> pd.DataFrame:
+    """Load recipes.csv → DataFrame with columns:
+       composite_code, component_code, component_grams."""
+    ...
+
+def expand_serving(
+    match: MatchResult,
+    quantity: float,
+    unit: str,
+    qty_confidence: float,
+    spoken_term: str,
+    servings_df: pd.DataFrame,
+    recipes_df: pd.DataFrame
+) -> list[ResolvedServing]:
+    """
+    Expand a matched food item into resolved gram ranges.
+    - Looks up (food_code, unit) in servings table for count + gram range.
+    - If composite dish, decomposes via recipes table into components.
+    - Multiplies by quantity.
+    - If quantity unstated (qty_confidence < 0.3), defaults to 1 serving
+      at low confidence with qty_assumed=True.
+    Returns list (>1 for composite dishes that decompose).
+    """
+    ...
+
+def _resolve_simple(
+    food_code: str,
+    canonical_name: str,
+    quantity: float,
+    unit: str,
+    spoken_term: str,
+    qty_assumed: bool,
+    match_method: str,
+    match_confidence: float,
+    servings_df: pd.DataFrame
+) -> ResolvedServing:
+    """Resolve a single non-composite food item to gram range."""
+    ...
+
+def _decompose_composite(
+    food_code: str,
+    quantity: float,
+    recipes_df: pd.DataFrame,
+    servings_df: pd.DataFrame
+) -> list[ResolvedServing]:
+    """Break composite dish into component ResolvedServings."""
+    ...
+```
+
+---
+
+### `src/nutrition.py`
+
+```python
+"""Pure-Python arithmetic: gram ranges × per-100g values."""
+
+import pandas as pd
+from src.schema import ResolvedServing, NutrientRange, NutritionResult
+
+NUTRIENT_COLUMNS: list[str]  # energy, protein, carb, sugar, fat, satfat, fibre, sodium, potassium, calcium, iron
+NUTRIENT_UNITS: dict[str, str]  # {"energy": "kcal", "protein": "g", ...}
+
+def load_ifct() -> pd.DataFrame:
+    """Load ifct.csv into DataFrame, indexed by code."""
+    ...
+
+def compute_nutrition(
+    items: list[ResolvedServing],
+    ifct_df: pd.DataFrame
+) -> NutritionResult:
+    """
+    For each item: gram_range × (per-100g value / 100) → nutrient low/high.
+    Sum across all items for totals.
+    Returns NutritionResult with per-item data and total ranges.
+    """
+    ...
+
+def _item_nutrients(
+    item: ResolvedServing,
+    ifct_df: pd.DataFrame
+) -> list[NutrientRange]:
+    """Compute nutrient ranges for a single resolved serving."""
+    ...
+
+def _sum_ranges(all_ranges: list[list[NutrientRange]]) -> list[NutrientRange]:
+    """Sum nutrient ranges across multiple items."""
+    ...
+```
+
+---
+
+### `app.py`
+
+```python
+"""Streamlit entry point — voice-only UI for NutriVoice AI."""
+
+import streamlit as st
+
+def main() -> None:
+    """
+    Streamlit app flow:
+    1. Audio capture via st.audio_input (mic only, no text input).
+    2. Transcribe → show editable text area.
+    3. Parse → Match → Expand → Compute.
+    4. Display: nutrient panel (low–high ranges), breakdown table.
+    5. Handle unmatched terms, assumed quantities, loading states.
+    """
+    ...
+
+def _render_nutrient_panel(totals: list) -> None:
+    """Render the full nutrient panel with low–high ranges."""
+    ...
+
+def _render_breakdown_table(items: list) -> None:
+    """Render: Spoken Term | Matched Entity | Input Qty | Resolved Grams |
+       Matching Method | Confidence."""
+    ...
+
+def _render_unmatched(unmatched: list) -> None:
+    """Surface unmatched terms with clear messaging."""
+    ...
+
+if __name__ == "__main__":
+    main()
+```
+
+---
+
+### `eval/run_eval.py`
+
+```python
+"""Evaluation harness — runs on uncorrected transcripts only."""
+
+import json
+from pathlib import Path
+
+def load_ground_truth(path: Path) -> list[dict]:
+    """Load eval/ground_truth.json."""
+    ...
+
+def eval_cross_language_consistency(results: list[dict]) -> dict:
+    """
+    Headline metric: same food spoken in different languages
+    should resolve to the same canonical code.
+    Reports: total groups, consistent groups, consistency rate.
+    """
+    ...
+
+def eval_term_match_accuracy(results: list[dict]) -> dict:
+    """
+    Compare matched codes against ground truth codes.
+    Reports: total terms, correct matches, accuracy.
+    """
+    ...
+
+def eval_serving_resolution_accuracy(results: list[dict]) -> dict:
+    """
+    Compare resolved gram ranges against expected ranges.
+    Reports: total items, within-tolerance count, accuracy.
+    """
+    ...
+
+def eval_language_id_accuracy(results: list[dict]) -> dict:
+    """
+    Compare detected language against ground truth language.
+    Reports: total clips, correct IDs, accuracy.
+    """
+    ...
+
+def run_full_eval() -> dict:
+    """
+    Run all four eval metrics, print summary table, return results dict.
+    """
+    ...
+
+if __name__ == "__main__":
+    run_full_eval()
+```
+
+---
+
+### `eval/ground_truth.json` (Schema + 2 Examples)
+
+```json
+{
+  "schema": {
+    "clip_id": "string — unique test clip identifier",
+    "audio_path": "string — relative path to audio file",
+    "expected_language": "string — ISO 639-1",
+    "expected_items": [
+      {
+        "spoken_term": "string — as spoken",
+        "expected_code": "string — canonical IFCT code",
+        "expected_english": "string — English name",
+        "expected_unit": "string",
+        "expected_quantity": "float",
+        "expected_gram_low": "float",
+        "expected_gram_high": "float"
+      }
+    ],
+    "cross_language_group": "string — group ID for same-food-different-language sets"
+  },
+  "examples": [
+    {
+      "clip_id": "hindi_rice_dal_01",
+      "audio_path": "test_clips/Hindi_lang.m4a.mp4",
+      "expected_language": "hi",
+      "expected_items": [
+        {
+          "spoken_term": "चावल",
+          "expected_code": "RICE_WHITE",
+          "expected_english": "Rice, white, cooked",
+          "expected_unit": "plate",
+          "expected_quantity": 1.0,
+          "expected_gram_low": 150.0,
+          "expected_gram_high": 200.0
+        }
+      ],
+      "cross_language_group": "rice_group"
+    },
+    {
+      "clip_id": "gujarati_rice_01",
+      "audio_path": "test_clips/Gujarati_lang.m4a.mp4",
+      "expected_language": "gu",
+      "expected_items": [
+        {
+          "spoken_term": "ભાત",
+          "expected_code": "RICE_WHITE",
+          "expected_english": "Rice, white, cooked",
+          "expected_unit": "plate",
+          "expected_quantity": 1.0,
+          "expected_gram_low": 150.0,
+          "expected_gram_high": 200.0
+        }
+      ],
+      "cross_language_group": "rice_group"
+    }
+  ]
+}
+```
+
+---
+
+## Data CSV Schemas
+
+### `data/ifct.csv`
+```
+code,name,energy,protein,carb,sugar,fat,satfat,fibre,sodium,potassium,calcium,iron
+RICE_WHITE,"Rice, white, cooked",130,2.7,28.2,0.1,0.3,0.1,0.4,1,35,10,0.2
+DAL_TOOR,"Dal, toor, cooked",128,7.2,17.5,0,0.6,0.1,3.5,5,320,29,1.5
+...
+```
+*(~40 rows scaffolded, you populate by hand)*
+
+### `data/aliases.csv`
+```
+alias,code
+chawal,RICE_WHITE
+चावल,RICE_WHITE
+bhaat,RICE_WHITE
+ભાત,RICE_WHITE
+rice,RICE_WHITE
+cooked rice,RICE_WHITE
+dal,DAL_TOOR
+दाल,DAL_TOOR
+...
+```
+
+### `data/servings.csv`
+```
+food_code,unit,count,std_weight_low,std_weight_high
+RICE_WHITE,plate,1,150,200
+RICE_WHITE,bowl,1,100,150
+RICE_WHITE,katori,1,80,120
+DAL_TOOR,bowl,1,150,200
+DAL_TOOR,katori,1,80,120
+IDLI,plate,2,80,120
+...
+```
+
+### `data/recipes.csv`
+```
+composite_code,component_code,component_grams
+PAV_BHAJI,PAV,80
+PAV_BHAJI,BHAJI_MIX,200
+THALI_BASIC,RICE_WHITE,150
+THALI_BASIC,DAL_TOOR,150
+THALI_BASIC,ROTI,60
+THALI_BASIC,SABZI_MIXED,100
+...
+```
+
+---
+
+## Build Order
+
+| Phase | Scope | Gate |
+|-------|-------|------|
+| **1** | This plan — file listing + signatures | **Your OK** |
+| **2** | `src/speech.py` + `tests/test_speech.py` (transcribe 3 clips, print language + confidence + raw text) | **Your "continue"** |
+| **3** | `src/schema.py`, `config.py`, `.env.example`, `.gitignore` | — |
+| **4** | `src/parser.py` (Gemini integration) | — |
+| **5** | Data CSVs + `src/matcher.py` (3-tier resolution) | — |
+| **6** | `src/servings.py` + `src/nutrition.py` (expansion + arithmetic) | — |
+| **7** | `app.py` (Streamlit UI, dark theme, mic button) | — |
+| **8** | `eval/` (harness + ground truth) | — |
+| **9** | `requirements.txt`, `README.md`, final polish | — |
+
+> [!IMPORTANT]
+> **Current step: Phase 1.** Awaiting your approval of this file listing and these function signatures before writing any code.
+
+## Open Questions
+
+1. **Test clip contents** — Can you briefly describe what's spoken in each of the 3 clips (Hindi, Gujarati, Mix)? This helps me write accurate ground truth entries and verify transcription correctness.
+
+2. **Gemini model preference** — I've defaulted to `gemini-2.0-flash`. Do you prefer a different model (e.g., `gemini-2.5-flash`, `gemini-1.5-pro`)?
+
+3. **Sentence-transformer model** — For semantic embeddings in the matcher, I plan to use `all-MiniLM-L6-v2` (lightweight, good multilingual coverage). Any preference?
+
+4. **Streamlit audio input** — Streamlit's `st.audio_input()` provides a built-in mic recorder widget. This is the cleanest voice-only approach. Confirmed OK?

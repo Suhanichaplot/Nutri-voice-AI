@@ -1,0 +1,127 @@
+alias,code
+rice,RICE_WHITE
+chawal,RICE_WHITE
+चावल,RICE_WHITE
+चाऊल,RICE_WHITE
+bhaat,RICE_WHITE
+भात,RICE_WHITE
+ભાત,RICE_WHITE
+बहात,RICE_WHITE
+cooked rice,RICE_WHITE
+white rice,RICE_WHITE
+brown rice,RICE_BROWN
+ब्राउन राइस,RICE_BROWN
+roti,ROTI
+रोटी,ROTI
+રોટી,ROTI
+रोटे,ROTI
+rotli,ROTI
+રોટલી,ROTI
+naan,NAAN
+नान,NAAN
+નાન,NAAN
+paratha,PARATHA
+पराठा,PARATHA
+પરોઠા,PARATHA
+puri,PURI
+पूरी,PURI
+પૂરી,PURI
+dal,DAL_TOOR
+daal,DAL_TOOR
+दाल,DAL_TOOR
+દાળ,DAL_TOOR
+डाल,DAL_TOOR
+toor dal,DAL_TOOR
+arhar dal,DAL_TOOR
+moong dal,DAL_MOONG
+मूंग दाल,DAL_MOONG
+masoor dal,DAL_MASOOR
+मसूर दाल,DAL_MASOOR
+chana dal,DAL_CHANA
+चना दाल,DAL_CHANA
+idli,IDLI
+इडली,IDLI
+ઇડલી,IDLI
+इड्ली,IDLI
+dosa,DOSA
+डोसा,DOSA
+દોસા,DOSA
+dosas,DOSA
+masala dosa,DOSA_MASALA
+मसाला डोसा,DOSA_MASALA
+uttapam,UTTAPAM
+उत्तपम,UTTAPAM
+sambar,SAMBAR
+सांभर,SAMBAR
+સાંભર,SAMBAR
+sambhar,SAMBAR
+rasam,RASAM
+रसम,RASAM
+upma,UPMA
+उपमा,UPMA
+poha,POHA
+पोहा,POHA
+paneer,PANEER
+पनीर,PANEER
+પનીર,PANEER
+curd,CURD
+dahi,CURD
+दही,CURD
+દહીં,CURD
+raita,RAITA
+रायता,RAITA
+egg,EGG_BOILED
+अंडा,EGG_BOILED
+anda,EGG_BOILED
+ઈંડું,EGG_BOILED
+boiled egg,EGG_BOILED
+chicken curry,CHICKEN_CURRY
+चिकन करी,CHICKEN_CURRY
+chicken,CHICKEN_CURRY
+mutton curry,MUTTON_CURRY
+मटन करी,MUTTON_CURRY
+mutton,MUTTON_CURRY
+fish curry,FISH_CURRY
+मछली करी,FISH_CURRY
+fish,FISH_CURRY
+aloo sabzi,ALOO_SABZI
+आलू सब्जी,ALOO_SABZI
+potato curry,ALOO_SABZI
+bhindi,BHINDI_SABZI
+भिंडी,BHINDI_SABZI
+okra,BHINDI_SABZI
+palak paneer,PALAK_PANEER
+पालक पनीर,PALAK_PANEER
+chole,CHOLE
+छोले,CHOLE
+chickpea curry,CHOLE
+chana,CHOLE
+rajma,RAJMA
+राजमा,RAJMA
+kidney beans,RAJMA
+pav,PAV
+पाव,PAV
+પાવ,PAV
+bread,PAV
+vada,VADA
+वड़ा,VADA
+વડા,VADA
+medu vada,VADA
+chapati,CHAPATI
+चपाती,CHAPATI
+biryani,BIRYANI_RICE
+बिरयानी,BIRYANI_RICE
+khichdi,KHICHDI
+खिचड़ी,KHICHDI
+ખીચડી,KHICHDI
+lassi,LASSI_SWEET
+लस्सी,LASSI_SWEET
+લસ્સી,LASSI_SWEET
+chai,CHAI
+चाय,CHAI
+ચા,CHAI
+tea,CHAI
+pav bhaji,PAV_BHAJI
+पाव भाजी,PAV_BHAJI
+thali,THALI_BASIC
+थाली,THALI_BASIC
